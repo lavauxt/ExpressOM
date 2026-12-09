@@ -411,7 +411,7 @@ run_eda <- function(dds, edb, out_dir, level, base,
 
   if (!is.null(cond_col) && cond_col %in% colnames(SummarizedExperiment::colData(dds))) {
     res_orig <- plot_custom_pca(rld, condition = cond_col, batch = batch_col,
-                                 title = paste0("PCA (", cond_col, ")", if (!is.null(level) && !is.null(base)) paste0(" - ", level, " vs ", base) else ""),
+                                 title = paste0("PCA (", cond_col, ")", if (!is.null(level) && !is.null(base)) paste0(" - ", .cond_label(level), " vs ", .cond_label(base)) else ""),
                                  return_plot = TRUE, return_gene_list = TRUE,
                                  ntop = pca_ntop,
                                  level = level, base = base,
@@ -587,7 +587,8 @@ generate_bulk_visualizations <- function(dds, edb, res_shrunken, res_unshrunken,
 
     p_top <- ggplot2::ggplot(topx_final, ggplot2::aes(x = gene, y = normalized_counts, fill = .data[[main_condition]])) +
       ggplot2::geom_boxplot() +
-      ggplot2::scale_fill_manual(values = group_cols, name = main_condition) +
+      ggplot2::scale_fill_manual(values = group_cols, name = main_condition,
+                                 labels = function(b) .cond_label(b)) +
       ggplot2::theme(axis.text.x = ggplot2::element_text(angle = 45, hjust = 1), plot.title = ggplot2::element_text(hjust = 0.5)) +
       ggplot2::ggtitle(paste("Top", top_genes, "Significant DE Genes"))
     print(p_top)
@@ -596,7 +597,7 @@ generate_bulk_visualizations <- function(dds, edb, res_shrunken, res_unshrunken,
   safe_pdf(file.path(plot_dir, paste0("DE_Volcanoplot_", level, "_vs_", base, ".pdf")), expr = {
     suppressWarnings(
       print(plot_volcano(results_data$res_tbl, padj_cutoff, highlight_genes,
-                         title = paste(level, "vs", base),
+                         title = paste(.cond_label(level), "vs", .cond_label(base)),
                          lfc_cutoff = lfc_cutoff, colors = volcano_colors))
     )
   })
@@ -737,7 +738,8 @@ plot_custom_pca <- function(vsd, condition, batch = NULL, title = "PCA", ellipse
   }
 
   if (discrete) {
-    p <- p + ggplot2::scale_color_manual(values = group_cols, na.value = "grey60")
+    p <- p + ggplot2::scale_color_manual(values = group_cols, na.value = "grey60",
+                                         labels = function(b) .cond_label(b))
   }
 
   p <- p +
@@ -829,7 +831,7 @@ plot_comparison_pca <- function(vsd, condition_col, level, base, batch = NULL,
   }
 
   res <- plot_custom_pca(vsd_sub, condition = condition_col, batch = batch,
-                         title = paste0("PCA (Comparison Samples Only) - ", level, " vs ", base),
+                         title = paste0("PCA (Comparison Samples Only) - ", .cond_label(level), " vs ", .cond_label(base)),
                          return_plot = TRUE, return_gene_list = TRUE,
                          ntop = ntop, level = level, base = base,
                          pca_colors = pca_colors, sample_labels = sample_labels)
@@ -975,6 +977,7 @@ plot_top_genes_heatmap <- function(dds, results_data, condition_col, level, base
   annotation_col <- coldata[, condition_col, drop = FALSE]
   rownames(annotation_col) <- colnames(mat)
   colnames(annotation_col) <- condition_col
+  annotation_col[[1]] <- .cond_label(as.character(annotation_col[[1]]))
 
   col_pal <- colorRampPalette(c("navy", "white", "firebrick3"))(50)
 
@@ -986,7 +989,7 @@ plot_top_genes_heatmap <- function(dds, results_data, condition_col, level, base
     expr = {
       pheatmap::pheatmap(mat_z,
                          annotation_col = annotation_col,
-                         main           = paste0("Top ", nrow(mat_z), " DE genes (", level, " vs ", base, ")"),
+                         main           = paste0("Top ", nrow(mat_z), " DE genes (", .cond_label(level), " vs ", .cond_label(base), ")"),
                          color          = col_pal,
                          cluster_rows   = TRUE, cluster_cols = TRUE,
                          scale          = "none",
@@ -1096,7 +1099,8 @@ plot_sample_zscore <- function(dds, selected_genes, condition_col, level, base, 
   pdf_path           <- file.path(plot_dir, paste0("Sample_Zscore_Heatmap_", comp_name, ".pdf"))
   p <- ggplot2::ggplot(plot_df, ggplot2::aes(x = sample, y = gene, fill = z_score)) +
     ggplot2::geom_tile(color = "white", linewidth = 0.5) +
-    ggplot2::facet_grid(~Condition, scales = "free_x", space = "free_x") +
+    ggplot2::facet_grid(~Condition, scales = "free_x", space = "free_x",
+                         labeller = ggplot2::labeller(Condition = function(x) .cond_label(x))) +
     ggplot2::scale_fill_gradient2(
       low = "dodgerblue4", mid = "white", high = "red3", midpoint = 0,
       name = "z-score", limits = c(-1.5, 1.5), oob = scales::squish,
@@ -1119,6 +1123,66 @@ plot_sample_zscore <- function(dds, selected_genes, condition_col, level, base, 
   message("   -> Sample Heatmap successfully exported to: ", pdf_path)
 }
 
+#' Sample Z-score heatmap in the style of single-cell lymphatic atlases (Xiang et al. 2020)
+#'
+#' Same data as [plot_sample_zscore()] (per-gene z-score of normalised counts) but drawn like the
+#' reference figure: borderless tiles, indigo -> green colour scale, gene names in italics on the
+#' right in the order supplied, one block per condition, no numbers. The classic
+#' [plot_sample_zscore()] figure is unchanged. Saves PDF and PNG.
+#' @inheritParams plot_sample_zscore
+#' @param colors Colour ramp, low to high (default approximated from the reference figure).
+#' @param zlim Symmetric colour limit for the z-score.
+#' @export
+plot_sample_zscore_xiang <- function(dds, selected_genes, condition_col, level, base, plot_dir,
+                                     colors = c("#3D4068", "#3F5F5F", "#43834F", "#4A9A4A", "#5CB347"),
+                                     zlim = 1.5) {
+  norm_counts   <- DESeq2::counts(dds, normalized = TRUE)
+  present_genes <- intersect(selected_genes, rownames(norm_counts))
+  if (length(present_genes) == 0) stop("None of the specified genes were found.")
+  missing <- setdiff(selected_genes, present_genes)
+  if (length(missing)) message("   -> not found, skipped: ", paste(missing, collapse = ", "))
+  meta_data        <- as.data.frame(SummarizedExperiment::colData(dds))
+  meta_data$sample <- rownames(meta_data)
+  valid_samples    <- meta_data$sample[meta_data[[condition_col]] %in% c(base, level)]
+  z_mat            <- .zscore_matrix(norm_counts[present_genes, valid_samples, drop = FALSE])
+  df_long          <- as.data.frame(z_mat)
+  df_long$gene     <- rownames(df_long)
+  plot_df          <- tidyr::pivot_longer(df_long, cols = -gene, names_to = "sample", values_to = "z_score")
+  plot_df          <- merge(plot_df, meta_data, by = "sample")
+  plot_df$Condition <- factor(plot_df[[condition_col]], levels = c(base, level))
+  plot_df$gene     <- factor(plot_df$gene, levels = rev(present_genes))
+  comp_name        <- paste0(level, "_vs_", base)
+
+  p <- ggplot2::ggplot(plot_df, ggplot2::aes(x = sample, y = gene, fill = z_score)) +
+    ggplot2::geom_tile() +
+    ggplot2::facet_grid(~Condition, scales = "free_x", space = "free_x",
+                        labeller = ggplot2::labeller(Condition = function(x) .cond_label(x))) +
+    ggplot2::scale_fill_gradientn(
+      colours = colors, limits = c(-zlim, zlim), oob = scales::squish, name = "z-score",
+      guide = ggplot2::guide_colorbar(title.position = "top", title.hjust = 0.5)
+    ) +
+    ggplot2::scale_x_discrete(expand = c(0, 0)) +
+    ggplot2::scale_y_discrete(position = "right", expand = c(0, 0)) +
+    ggplot2::theme_minimal(base_size = 12) +
+    ggplot2::theme(
+      axis.text.x      = ggplot2::element_blank(),
+      axis.ticks       = ggplot2::element_blank(),
+      axis.text.y      = ggplot2::element_text(face = "italic", size = 11),
+      panel.grid       = ggplot2::element_blank(),
+      panel.spacing.x  = grid::unit(4, "pt"),
+      strip.text       = ggplot2::element_text(face = "bold", size = 12),
+      plot.title       = ggplot2::element_text(hjust = 0.5, face = "bold")
+    ) +
+    ggplot2::labs(title = paste0(.cond_label(level), " vs ", .cond_label(base)), x = NULL, y = NULL)
+  h <- max(3.5, length(present_genes) * 0.32)
+  w <- max(5, length(valid_samples) * 0.9 + 2.5)
+  f <- file.path(plot_dir, paste0("Sample_Zscore_Heatmap_XiangStyle_", comp_name))
+  ggplot2::ggsave(paste0(f, ".pdf"), p, width = w, height = h, device = .pdf_device())
+  ggplot2::ggsave(paste0(f, ".png"), p, width = w, height = h, dpi = 200, bg = "white")
+  message("   -> Xiang-style heatmap exported to: ", f, ".pdf")
+  invisible(p)
+}
+
 #' Plot Log2 Fold Change Heatmap (1-Column Format)
 #' @param dds A DESeqDataSet object
 #' @param selected_genes Character vector of gene symbols to plot
@@ -1134,7 +1198,7 @@ plot_l2fc_heatmap <- function(dds, selected_genes, condition_col, level, base, p
   if (length(present_genes) == 0) stop("None of the specified genes were found in the results.")
   plot_df     <- data.frame(gene = present_genes, L2FC = res_df[present_genes, "log2FoldChange"])
   plot_df$gene <- factor(plot_df$gene, levels = rev(present_genes))
-  plot_df$Comparison <- paste0(level, " vs ", base)
+  plot_df$Comparison <- paste0(.cond_label(level), " vs ", .cond_label(base))
   comp_name   <- paste0(level, "_vs_", base)
   pdf_path    <- file.path(plot_dir, paste0("L2FC_Heatmap_", comp_name, ".pdf"))
   p <- ggplot2::ggplot(plot_df, ggplot2::aes(x = Comparison, y = gene, fill = L2FC)) +
@@ -1297,6 +1361,7 @@ plot_geneset_zscore_avg <- function(dds, gene_sets, condition_col, level, base,
     ) +
     ggplot2::geom_hline(yintercept = 0, linetype = "dashed", color = "grey40") +
     ggplot2::scale_fill_manual(values = stats::setNames(c("dodgerblue4", "red3"), c(base, level))) +
+    ggplot2::scale_x_discrete(labels = function(x) .cond_label(x)) +
     ggplot2::theme_minimal(base_size = 12) +
     ggplot2::theme(
       strip.text      = ggplot2::element_text(face = "bold", size = 11),
@@ -1307,7 +1372,7 @@ plot_geneset_zscore_avg <- function(dds, gene_sets, condition_col, level, base,
   # Add faceting or single‑set title
   if (!is.null(set_name)) {
     p <- p + ggplot2::labs(
-      title = paste0("Average Z‑score: ", set_name, " (", level, " vs ", base, ")"),
+      title = paste0("Average Z‑score: ", set_name, " (", .cond_label(level), " vs ", .cond_label(base), ")"),
       x = NULL, y = "Mean Z‑score (\u00b1 SEM)"
     )
     pdf_path <- file.path(plot_dir, paste0("GeneSet_Zscore_Average_", comp_name, "_", set_name, ".pdf"))
@@ -1434,7 +1499,8 @@ plot_gene_zscore_individual <- function(dds, gene_sets, condition_col, level, ba
 
   p <- p +
     ggplot2::geom_hline(yintercept = 0, linetype = "dashed", color = "grey40") +
-    ggplot2::scale_fill_manual(values = stats::setNames(c("dodgerblue4", "red3"), c(base, level))) +
+    ggplot2::scale_fill_manual(values = stats::setNames(c("dodgerblue4", "red3"), c(base, level)),
+                               labels = function(b) .cond_label(b)) +
     ggplot2::theme_minimal(base_size = 12) +
     ggplot2::theme(
       strip.text      = ggplot2::element_text(face = "bold", size = 11),
@@ -1446,7 +1512,7 @@ plot_gene_zscore_individual <- function(dds, gene_sets, condition_col, level, ba
 
   if (!is.null(set_name)) {
     p <- p + ggplot2::labs(
-      title = paste0("Individual Gene Z‑scores: ", set_name, " (", level, " vs ", base, ")"),
+      title = paste0("Individual Gene Z‑scores: ", set_name, " (", .cond_label(level), " vs ", .cond_label(base), ")"),
       x = "Features", y = "Z‑score (\u00b1 SEM)"
     )
     pdf_path <- file.path(plot_dir, paste0("Gene_Zscore_Individual_", comp_name, "_", set_name, ".pdf"))

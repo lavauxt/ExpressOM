@@ -445,6 +445,40 @@
   )
 }
 
+#' Display names for condition values (plot titles, legends, facet strips)
+#'
+#' `expressom(condition_labels = c(KOOE = "RANK OE"))` stores the mapping in the
+#' `expressom.condition_labels` option for the duration of the run. Only what is
+#' *printed* changes: DESeq2 levels, output folders and file names keep the
+#' original condition names. Values without an entry are returned unchanged.
+#' @keywords internal
+.cond_label <- function(x) {
+  lab <- getOption("expressom.condition_labels")
+  if (is.null(lab) || length(lab) == 0L || is.null(names(lab))) return(x)
+  was_factor <- is.factor(x)
+  lv  <- if (was_factor) levels(x) else NULL
+  out <- as.character(x)
+  hit <- !is.na(out) & out %in% names(lab)
+  out[hit] <- unname(as.character(lab[out[hit]]))
+  if (was_factor) {
+    lv_new <- unique(.cond_label(lv))
+    return(factor(out, levels = lv_new))
+  }
+  out
+}
+
+#' Validate `condition_labels`: a named character vector (or list) or NULL
+#' @keywords internal
+.validate_condition_labels <- function(x) {
+  if (is.null(x) || length(x) == 0L) return(NULL)
+  x <- unlist(x, use.names = TRUE)
+  if (is.null(names(x)) || any(!nzchar(names(x))) || anyDuplicated(names(x))) {
+    stop("`condition_labels` must be a named character vector with unique names, ",
+         "e.g. c(KOOE = \"RANK OE\").", call. = FALSE)
+  }
+  stats::setNames(as.character(x), names(x))
+}
+
 .de_direction_colors <- function() {
   c(up = "red2", down = "royalblue", ns = "grey70")
 }

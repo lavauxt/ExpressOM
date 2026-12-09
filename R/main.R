@@ -84,6 +84,17 @@
 #'   to be tested. Default 5.
 #' @param pca_ntop Number of most variable genes used for the PCA plots (default 500; NULL uses all)
 #' @param sample_labels Optional relabelling of the samples printed on the PCA plots.
+#' @param condition_labels Optional named character vector giving the *printed*
+#'   name of a condition, e.g. `c(KOOE = "RANK OE")`. Applied to the volcano
+#'   title, PCA titles/legends and the z-score / log2FC heatmaps; DESeq2 levels,
+#'   folders and file names keep the original condition names.
+#' @param term_extract Optional named list selecting ORA terms whose genes are extracted:
+#'   names among `GO_MF`, `GO_BP`, `GO_CC`, `Reactome`; values are regular expressions matched
+#'   against term descriptions (an optional `circled` element flags genes in a column). Writes gene
+#'   tables, a cnetplot restricted to those terms and heatmaps to `ORA/Extracted_terms/`.
+#' @param config_file Path to an R file returning a named list of arguments of this function.
+#'   `NULL` (default) uses `expressom_config.R` next to the sample table if it exists; `FALSE`
+#'   disables it. Arguments passed explicitly in the call always win.
 #' @param pca_colors Named vector `c(level = ..., base = ...)` with the PCA colours.
 #' @param volcano_colors Named vector with the volcano colours of `up`, `down` and `ns`.
 #' @param deg_padj_cutoffs Numeric vector of adjusted p-value cutoffs.
@@ -163,6 +174,9 @@ expressom <- function(
   decouple_method = "ulm",
   decouple_min_size = 5,
   sample_labels = NULL,
+  condition_labels = NULL,
+  term_extract = NULL,
+  config_file = NULL,
   pca_colors = c(level = "red2", base = "royalblue"),
   volcano_colors = c(up = "red2", down = "royalblue", ns = "grey"),
   deg_padj_cutoffs = c(0.01, 0.05),
@@ -173,6 +187,7 @@ expressom <- function(
   # every argument, evaluated -- must stay the first statement so that no
   # local variable leaks into the parameter list
   p <- as.list(environment())
+  p <- .load_expressom_config(p, explicit = names(as.list(match.call()))[-1L])
 
   ctx <- .expressom_prepare(p)
   p <- ctx$p
@@ -184,6 +199,8 @@ expressom <- function(
 
   old_warn <- getOption("nwarnings")
   old_wsl_log <- getOption("expressom.wsl_log_dir")
+  old_cond_labels <- getOption("expressom.condition_labels")
+  options(expressom.condition_labels = .validate_condition_labels(p$condition_labels))
   options(nwarnings = 10000)
   # Every WSL/predictor command issued during this run must land under
   # log/WSL/ instead of the process working directory.
@@ -195,6 +212,7 @@ expressom <- function(
     {
       options(nwarnings = old_warn)
       options(expressom.wsl_log_dir = old_wsl_log)
+      options(expressom.condition_labels = old_cond_labels)
 
       log_dir <- .expressom_log_dir(out_dir, create = TRUE)
       dir.create(log_dir, recursive = TRUE, showWarnings = FALSE)
@@ -252,6 +270,7 @@ expressom <- function(
           dge <- .stage_dge(ctx, tx_data)
           .stage_dge_plots(ctx, tx_data, dge)
           func <- .stage_functional(ctx, dge)
+          safe_run(.stage_term_extract(ctx, tx_data, dge), label = "ORA term extraction")
           .stage_fgsea(ctx, dge)
           decouple <- .stage_decouple(ctx, dge)
         }

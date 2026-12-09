@@ -367,6 +367,12 @@
     plot_l2fc_heatmap(
       dds_rep, p$zscore_genes, ctx$main_condition, p$level, p$base, plot_dir
     )
+    safe_run(
+      plot_sample_zscore_xiang(
+        dds_rep, p$zscore_genes, ctx$main_condition, p$level, p$base, plot_dir
+      ),
+      label = "Xiang-style heatmap"
+    )
   }
 
   if (!is.null(p$gene_sets_zscore)) {
